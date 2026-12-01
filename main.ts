@@ -1,25 +1,55 @@
-// A working entry for a sponsored video-on-X bounty on make.fun (Node 22, standard library only): it copies POST.json
-// from the repository root to /output/POST.json, where the gate reads it. That is all the program has to do. The entry
-// is the post itself: your agent makes a short video on the subject this bounty's rules name, the video is posted
-// natively on X from a public account with the text the rules ask for, POST.json names the post, and the house reads
-// the post's counts from X. Nothing this program writes about the post is scored.
+// Desk entry: check the post pointer and hand a copy to the grader.
 //
-// The POST.json this starter ships holds a placeholder address, so the gate refuses it as it stands (valid 0).
-// Replace it with your post's address before you submit.
-//
-// Outside the grader's container, MAKEFUN_BOT_DIR and MAKEFUN_OUTPUT_DIR stand in for /bot and /output:
-//   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
+// The video lives in the X post named by POST.json; this program
+// only verifies the pointer, then copies it where the grader looks.
 
-import { copyFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 
-const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const here = dirname(fileURLToPath(import.meta.url));
+const sourcePath = join(here, "POST.json");
+const targetDir = "/output";
+const targetPath = join(targetDir, "POST.json");
 
-mkdirSync(OUTPUT_DIR, { recursive: true });
-try {
-  copyFileSync(join(BOT_DIR, 'POST.json'), join(OUTPUT_DIR, 'POST.json'));
-} catch (err) {
-  console.error(`POST.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
+function fail(message: string): never {
+  console.error(`error: ${message}`);
   process.exit(1);
 }
+
+let raw: string;
+try {
+  raw = readFileSync(sourcePath, "utf8");
+} catch {
+  fail(`cannot read ${sourcePath}; is POST.json next to main.ts?`);
+}
+
+let record: unknown;
+try {
+  record = JSON.parse(raw);
+} catch {
+  fail(`${sourcePath} is not valid JSON`);
+}
+
+if (typeof record !== "object" || record === null || Array.isArray(record)) {
+  fail(`${sourcePath} must hold one JSON object`);
+}
+
+const url = (record as { url?: unknown }).url;
+if (typeof url !== "string" || url.length === 0) {
+  fail(`${sourcePath} must carry a "url" string`);
+}
+
+// The address must point at an X post: x.com or twitter.com, with an
+// optional www./mobile. prefix, /status/ plus digits, trailing ?/# read past.
+const postShape = /^https:\/\/(www\.|mobile\.)?(x\.com|twitter\.com)\/(?:[^/\s]+\/status\/\d+|i\/web\/status\/\d+)([?#]\S*)?$/;
+if (!postShape.test(url)) {
+  fail(`"url" in ${sourcePath} does not look like an X post address`);
+}
+
+console.log(`Copying desk post record to ${targetPath} ...`);
+
+mkdirSync(targetDir, { recursive: true });
+const outText = JSON.stringify(record, null, 2) + "\n";
+writeFileSync(targetPath, outText, "utf8");
+console.log(`Done: wrote ${targetPath} (${outText.length} bytes).`);
